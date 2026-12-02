@@ -5,11 +5,14 @@ on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: noema-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
 
@@ -19,6 +22,7 @@ jobs:
   android:
     name: Build Android
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -68,6 +72,8 @@ jobs:
           name: android-apk
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
+          compression-level: 9
+          retention-days: 30
 
       - name: Upload Android AAB
         uses: actions/upload-artifact@v4
@@ -75,6 +81,8 @@ jobs:
           name: android-aab
           path: build/app/outputs/bundle/release/*.aab
           if-no-files-found: error
+          compression-level: 9
+          retention-days: 30
 
   # ==========================================
   # LINUX
@@ -82,6 +90,7 @@ jobs:
   linux:
     name: Build Linux Packages
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
 
     env:
       APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -169,6 +178,8 @@ jobs:
           name: linux-packages
           path: dist/
           if-no-files-found: error
+          compression-level: 9
+          retention-days: 30
 
   # ==========================================
   # WINDOWS
@@ -176,6 +187,7 @@ jobs:
   windows:
     name: Build Windows
     runs-on: windows-latest
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -219,6 +231,62 @@ jobs:
           name: windows-release
           path: build/windows/x64/runner/Release/
           if-no-files-found: error
+          compression-level: 9
+          retention-days: 30
+
+  # ==========================================
+  # MACOS
+  # ==========================================
+  macos:
+    name: Build macOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Configure OAuth
+        shell: bash
+        env:
+          OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_DESKTOP_JSON }}
+        run: |
+          if [ -z "$OAUTH_JSON" ]; then
+            echo "Desktop OAuth secret is missing!"
+            exit 1
+          fi
+
+          mkdir -p config
+          printf '%s' "$OAUTH_JSON" > config/google_oauth_desktop.json
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build macOS
+        run: |
+          flutter build macos --release \
+            --dart-define-from-file=config/google_oauth_desktop.json
+
+      - name: Package macOS
+        run: |
+          mkdir -p dist
+          cd build/macos/Build/Products/Release
+          ditto -c -k --sequesterRsrc --keepParent *.app "$GITHUB_WORKSPACE/dist/noema-macos.zip"
+
+      - name: Upload macOS
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: dist/noema-macos.zip
+          if-no-files-found: error
+          compression-level: 9
+          retention-days: 30
 
   # ==========================================
   # CREATE GITHUB RELEASE
@@ -226,11 +294,13 @@ jobs:
   release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     needs:
       - android
       - linux
       - windows
+      - macos
 
     permissions:
       contents: write
@@ -260,50 +330,54 @@ jobs:
           name: windows-release
           path: release-assets/windows
 
+      - name: Download macOS
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+          path: release-assets/macos
+
       - name: Organize Release Assets
         shell: bash
         run: |
           mkdir -p release
 
-          # Android APK
-          APK=$(find release-assets/android -type f -name '*.apk' | head -n 1)
-          test -n "$APK"
-          cp "$APK" release/noema-android.apk
+          copy_one() {
+            pattern="$1"
+            destination="$2"
+            source=$(find release-assets -type f -name "$pattern" | sort | head -n 1)
+            if [ -z "$source" ]; then
+              echo "Required release asset not found: $pattern"
+              exit 1
+            fi
+            cp "$source" "$destination"
+          }
 
-          # Android AAB
-          AAB=$(find release-assets/android -type f -name '*.aab' | head -n 1)
-          test -n "$AAB"
-          cp "$AAB" release/noema-android.aab
-
-          # Linux DEB
-          DEB=$(find release-assets/linux -type f -name '*.deb' | head -n 1)
-          test -n "$DEB"
-          cp "$DEB" release/noema-linux.deb
-
-          # Linux RPM
-          RPM=$(find release-assets/linux -type f -name '*.rpm' | head -n 1)
-          test -n "$RPM"
-          cp "$RPM" release/noema-linux.rpm
-
-          # Linux AppImage
-          APPIMAGE=$(find release-assets/linux -type f -iname '*.appimage' | head -n 1)
-          test -n "$APPIMAGE"
+          copy_one '*.apk' release/noema-android.apk
+          copy_one '*.aab' release/noema-android.aab
+          copy_one '*.deb' release/noema-linux.deb
+          copy_one '*.rpm' release/noema-linux.rpm
+          APPIMAGE=$(find release-assets/linux -type f -iname '*.appimage' | sort | head -n 1)
+          if [ -z "$APPIMAGE" ]; then
+            echo "Required release asset not found: Linux AppImage"
+            exit 1
+          fi
           cp "$APPIMAGE" release/noema-linux.AppImage
-
-          # Linux Pacman
-          PACMAN=$(find release-assets/linux -type f -name '*.pkg.tar.zst' | head -n 1)
-          test -n "$PACMAN"
-          cp "$PACMAN" release/noema-linux.pkg.tar.zst
+          copy_one '*.pkg.tar.zst' release/noema-linux.pkg.tar.zst
 
           # Windows ZIP
           if [ -z "$(find release-assets/windows -type f -name '*.exe' -print -quit)" ]; then
             echo "Windows executable not found!"
             exit 1
           fi
-
           cd release-assets/windows
           zip -r ../../release/noema-windows.zip .
           cd ../..
+
+          copy_one 'noema-macos.zip' release/noema-macos.zip
+
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          cd ..
 
           echo "Release files:"
           ls -lh release/
@@ -312,16 +386,21 @@ jobs:
         id: version
         shell: bash
         run: |
-          echo "tag=v0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          APP_VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -n 1)
+          APP_VERSION=${APP_VERSION%%+*}
+          echo "tag=v${APP_VERSION}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: Noema ${{ steps.version.outputs.tag }}
+          name: Noema ${{ steps.version.outputs.app_version }} (${{ github.run_number }}.${{ github.run_attempt }})
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           make_latest: true
+          fail_on_unmatched_files: true
+          overwrite_files: true
           files: |
             release/noema-android.apk
             release/noema-android.aab
@@ -330,3 +409,5 @@ jobs:
             release/noema-linux.AppImage
             release/noema-linux.pkg.tar.zst
             release/noema-windows.zip
+            release/noema-macos.zip
+            release/SHA256SUMS.txt
