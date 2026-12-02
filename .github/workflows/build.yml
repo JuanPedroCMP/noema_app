@@ -1,10 +1,11 @@
 
-name: Flutter CI - Multi Platform Build
+name: Noema - Multi Platform Build
 
 on:
   push:
     branches:
       - main
+
   workflow_dispatch:
 
 permissions:
@@ -33,11 +34,18 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Configure OAuth
+        shell: bash
         env:
           OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_ANDROID_JSON }}
         run: |
+          if [ -z "$OAUTH_JSON" ]; then
+            echo "Android OAuth secret is missing!"
+            exit 1
+          fi
+
           mkdir -p config
           printf '%s' "$OAUTH_JSON" > config/google_oauth_android.json
 
@@ -49,7 +57,7 @@ jobs:
           flutter build apk --release \
             --dart-define-from-file=config/google_oauth_android.json
 
-      - name: Build Android App Bundle
+      - name: Build Android AAB
         run: |
           flutter build appbundle --release \
             --dart-define-from-file=config/google_oauth_android.json
@@ -58,20 +66,25 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
 
-      - name: Upload Android App Bundle
+      - name: Upload Android AAB
         uses: actions/upload-artifact@v4
         with:
           name: android-aab
-          path: build/app/outputs/bundle/release/app-release.aab
+          path: build/app/outputs/bundle/release/*.aab
+          if-no-files-found: error
 
   # ==========================================
   # LINUX
   # ==========================================
   linux:
-    name: Build Linux
-    runs-on: ubuntu-latest
+    name: Build Linux Packages
+    runs-on: ubuntu-22.04
+
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
 
     steps:
       - name: Checkout repository
@@ -80,6 +93,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
+
           sudo apt-get install -y \
             clang \
             cmake \
@@ -87,21 +101,53 @@ jobs:
             pkg-config \
             libgtk-3-dev \
             liblzma-dev \
-            libstdc++-12-dev
+            libstdc++-12-dev \
+            dpkg-dev \
+            rpm \
+            patchelf \
+            libarchive-tools \
+            plocate \
+            binutils \
+            curl \
+            wget \
+            file
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Configure OAuth
+        shell: bash
         env:
           OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_DESKTOP_JSON }}
         run: |
+          if [ -z "$OAUTH_JSON" ]; then
+            echo "Desktop OAuth secret is missing!"
+            exit 1
+          fi
+
           mkdir -p config
           printf '%s' "$OAUTH_JSON" > config/google_oauth_desktop.json
 
-      - name: Install dependencies
+      - name: Install Fastforge
+        run: |
+          curl -fsSL https://fastforge.dev/install.sh | sh
+
+          fastforge --version
+
+      - name: Install AppImageTool
+        run: |
+          sudo wget \
+            -O /usr/local/bin/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$(uname -m).AppImage"
+
+          sudo chmod +x /usr/local/bin/appimagetool
+
+          appimagetool --version || true
+
+      - name: Install Flutter dependencies
         run: flutter pub get
 
       - name: Build Linux
@@ -109,11 +155,23 @@ jobs:
           flutter build linux --release \
             --dart-define-from-file=config/google_oauth_desktop.json
 
-      - name: Upload Linux
+      - name: Package Linux Applications
+        run: |
+          fastforge package \
+            --platform linux \
+            --targets deb,rpm,appimage,pacman
+
+      - name: List generated packages
+        run: |
+          echo "Generated packages:"
+          find dist -type f
+
+      - name: Upload Linux Packages
         uses: actions/upload-artifact@v4
         with:
-          name: linux-release
-          path: build/linux/x64/release/bundle/
+          name: linux-packages
+          path: dist/
+          if-no-files-found: error
 
   # ==========================================
   # WINDOWS
@@ -130,13 +188,19 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Configure OAuth
+        shell: pwsh
         env:
           OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_DESKTOP_JSON }}
-        shell: pwsh
         run: |
+          if ([string]::IsNullOrEmpty($env:OAUTH_JSON)) {
+            throw "Desktop OAuth secret is missing!"
+          }
+
           New-Item -ItemType Directory -Force -Path config | Out-Null
+
           [System.IO.File]::WriteAllText(
             "config/google_oauth_desktop.json",
             $env:OAUTH_JSON,
@@ -147,13 +211,14 @@ jobs:
         run: flutter pub get
 
       - name: Build Windows
+        shell: pwsh
         run: |
           flutter build windows --release `
             --dart-define-from-file=config/google_oauth_desktop.json
-        shell: pwsh
 
       - name: Upload Windows
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
           path: build/windows/x64/runner/Release/
+          if-no-files-found: error
