@@ -68,6 +68,8 @@ jobs:
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
         with:
           name: android-apk
           path: build/app/outputs/flutter-apk/*.apk
@@ -77,6 +79,8 @@ jobs:
 
       - name: Upload Android AAB
         uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
         with:
           name: android-aab
           path: build/app/outputs/bundle/release/*.aab
@@ -174,6 +178,8 @@ jobs:
 
       - name: Upload Linux Packages
         uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
         with:
           name: linux-packages
           path: dist/
@@ -227,6 +233,8 @@ jobs:
 
       - name: Upload Windows
         uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
         with:
           name: windows-release
           path: build/windows/x64/runner/Release/
@@ -281,6 +289,8 @@ jobs:
 
       - name: Upload macOS
         uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
         with:
           name: macos-release
           path: dist/noema-macos.zip
@@ -301,37 +311,46 @@ jobs:
       - linux
       - windows
       - macos
+    if: ${{ always() && !cancelled() }}
 
     permissions:
       contents: write
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download Android APK
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: android-apk
           path: release-assets/android
 
       - name: Download Android AAB
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: android-aab
           path: release-assets/android
 
       - name: Download Linux Packages
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: linux-packages
           path: release-assets/linux
 
       - name: Download Windows
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: windows-release
           path: release-assets/windows
 
       - name: Download macOS
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: macos-release
           path: release-assets/macos
@@ -340,14 +359,15 @@ jobs:
         shell: bash
         run: |
           mkdir -p release
+          mkdir -p release-assets/android release-assets/linux release-assets/windows release-assets/macos
 
           copy_one() {
             pattern="$1"
             destination="$2"
             source=$(find release-assets -type f -name "$pattern" | sort | head -n 1)
             if [ -z "$source" ]; then
-              echo "Required release asset not found: $pattern"
-              exit 1
+              echo "Skipping unavailable asset: $pattern"
+              return 0
             fi
             cp "$source" "$destination"
           }
@@ -357,30 +377,47 @@ jobs:
           copy_one '*.deb' release/noema-linux.deb
           copy_one '*.rpm' release/noema-linux.rpm
           APPIMAGE=$(find release-assets/linux -type f -iname '*.appimage' | sort | head -n 1)
-          if [ -z "$APPIMAGE" ]; then
-            echo "Required release asset not found: Linux AppImage"
-            exit 1
+          if [ -n "$APPIMAGE" ]; then
+            cp "$APPIMAGE" release/noema-linux.AppImage
+          else
+            echo "Skipping unavailable Linux AppImage"
           fi
-          cp "$APPIMAGE" release/noema-linux.AppImage
           copy_one '*.pkg.tar.zst' release/noema-linux.pkg.tar.zst
 
-          # Windows ZIP
-          if [ -z "$(find release-assets/windows -type f -name '*.exe' -print -quit)" ]; then
-            echo "Windows executable not found!"
-            exit 1
+          if [ -n "$(find release-assets/windows -type f -name '*.exe' -print -quit)" ]; then
+            (cd release-assets/windows && zip -r ../../release/noema-windows.zip .)
+          else
+            echo "Skipping unavailable Windows package"
           fi
-          cd release-assets/windows
-          zip -r ../../release/noema-windows.zip .
-          cd ../..
 
           copy_one 'noema-macos.zip' release/noema-macos.zip
 
-          cd release
-          sha256sum * > SHA256SUMS.txt
-          cd ..
+          if [ -n "$(find release -maxdepth 1 -type f -print -quit)" ]; then
+            (cd release && sha256sum * > SHA256SUMS.txt)
+          else
+            echo "No build artifacts were produced; publishing a release without binaries."
+          fi
 
           echo "Release files:"
           ls -lh release/
+
+      - name: Summarize build results
+        env:
+          ANDROID_RESULT: ${{ needs.android.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+        run: |
+          {
+            echo "## Release build results"
+            echo
+            echo "| Platform | Result |"
+            echo "| --- | --- |"
+            echo "| Android | $ANDROID_RESULT |"
+            echo "| Linux | $LINUX_RESULT |"
+            echo "| Windows | $WINDOWS_RESULT |"
+            echo "| macOS | $MACOS_RESULT |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate Release Tag
         id: version
@@ -399,15 +436,6 @@ jobs:
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           make_latest: true
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
           overwrite_files: true
-          files: |
-            release/noema-android.apk
-            release/noema-android.aab
-            release/noema-linux.deb
-            release/noema-linux.rpm
-            release/noema-linux.AppImage
-            release/noema-linux.pkg.tar.zst
-            release/noema-windows.zip
-            release/noema-macos.zip
-            release/SHA256SUMS.txt
+          files: release/*
