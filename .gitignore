@@ -45,6 +45,7 @@ app.*.map.json
 /android/app/release
 
 # Local OAuth client IDs used through --dart-define-from-file
+/config/google_oauth_*.json
 /config/google_oauth.json
 /config/google_oauth_android.json
 /config/google_oauth_desktop.json
