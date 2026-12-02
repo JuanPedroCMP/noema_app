@@ -1,0 +1,9 @@
+project:
+  display_name: Noema
+  description: Adaptive learning platform
+  homepage: https://tccnoema.me
+  app_id: me.tccnoema.noema
+  package_name: noema
+  icon: assets/brand/noema_app_icon.svg
+  license: Proprietary
+  maintainer: Noema Team
