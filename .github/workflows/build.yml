@@ -1,0 +1,159 @@
+
+name: Flutter CI - Multi Platform Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  # ==========================================
+  # ANDROID
+  # ==========================================
+  android:
+    name: Build Android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Configure OAuth
+        env:
+          OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_ANDROID_JSON }}
+        run: |
+          mkdir -p config
+          printf '%s' "$OAUTH_JSON" > config/google_oauth_android.json
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android APK
+        run: |
+          flutter build apk --release \
+            --dart-define-from-file=config/google_oauth_android.json
+
+      - name: Build Android App Bundle
+        run: |
+          flutter build appbundle --release \
+            --dart-define-from-file=config/google_oauth_android.json
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload Android App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-aab
+          path: build/app/outputs/bundle/release/app-release.aab
+
+  # ==========================================
+  # LINUX
+  # ==========================================
+  linux:
+    name: Build Linux
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            liblzma-dev \
+            libstdc++-12-dev
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Configure OAuth
+        env:
+          OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_DESKTOP_JSON }}
+        run: |
+          mkdir -p config
+          printf '%s' "$OAUTH_JSON" > config/google_oauth_desktop.json
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Linux
+        run: |
+          flutter build linux --release \
+            --dart-define-from-file=config/google_oauth_desktop.json
+
+      - name: Upload Linux
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: build/linux/x64/release/bundle/
+
+  # ==========================================
+  # WINDOWS
+  # ==========================================
+  windows:
+    name: Build Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Configure OAuth
+        env:
+          OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_DESKTOP_JSON }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path config | Out-Null
+          [System.IO.File]::WriteAllText(
+            "config/google_oauth_desktop.json",
+            $env:OAUTH_JSON,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows
+        run: |
+          flutter build windows --release `
+            --dart-define-from-file=config/google_oauth_desktop.json
+        shell: pwsh
+
+      - name: Upload Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: build/windows/x64/runner/Release/
