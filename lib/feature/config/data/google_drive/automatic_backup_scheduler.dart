@@ -21,6 +21,14 @@ const automaticBackupOnExitTask = 'noema.automaticBackup.onExit';
 const _automaticBackupPeriodicName = 'noema.automaticBackup.periodic';
 const _automaticBackupOnExitName = 'noema.automaticBackup.onExit';
 
+Future<void>? _workmanagerInitialization;
+
+Future<void> initializeAutomaticBackupWorkmanager() {
+  return _workmanagerInitialization ??= Platform.isLinux
+      ? Workmanager().initialize(automaticBackupLinuxTaskDispatcher)
+      : Workmanager().initialize(automaticBackupTaskDispatcher);
+}
+
 Duration? backupFrequencyDuration(String? frequency, int interval) {
   if (frequency == null || frequency == 'manual' || frequency == 'never') {
     return null;
@@ -69,6 +77,7 @@ class AutomaticBackupScheduler {
   Future<void> configureFromPreferences() async {
     if (!Platform.isAndroid && !Platform.isLinux) return;
 
+    await initializeAutomaticBackupWorkmanager();
     final preferences = await _currentPreferences();
     final frequency = readConfigPreference(preferences, 'backupFrequency');
     final schedule = readConfigPreference(preferences, 'backupSchedule');
@@ -98,6 +107,7 @@ class AutomaticBackupScheduler {
 
   Future<void> scheduleOnExit() async {
     if (!Platform.isAndroid && !Platform.isLinux) return;
+    await initializeAutomaticBackupWorkmanager();
     final preferences = await _currentPreferences();
     if (readConfigPreference(preferences, 'backupOnExit') != true) {
       return;
@@ -159,6 +169,7 @@ final automaticBackupSchedulingLifecycleProvider = Provider<void>((ref) {
   ref.listen(userProvider, (_, next) {
     if (next.hasValue) configure();
   });
+  ref.listen(configPreferencesRefreshProvider, (_, _) => configure());
   configure();
 });
 
