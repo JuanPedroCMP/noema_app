@@ -291,6 +291,18 @@ final configPreferenceSyncRequestProvider =
       ConfigPreferenceSyncRequestNotifier.new,
     );
 
+class ConfigPreferencesRefreshNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void refresh() => state++;
+}
+
+final configPreferencesRefreshProvider =
+    NotifierProvider<ConfigPreferencesRefreshNotifier, int>(
+      ConfigPreferencesRefreshNotifier.new,
+    );
+
 class ConfigPreferenceSyncService {
   ConfigPreferenceSyncService(this._ref);
 

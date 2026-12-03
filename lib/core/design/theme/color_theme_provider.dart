@@ -7,58 +7,19 @@ import 'package:noema/core/database/database.dart' show ColorThemeData;
 import 'package:noema/core/database/database_provider.dart';
 import 'package:noema/core/design/theme/color_theme_dao.dart';
 import 'package:noema/core/design/theme/theme_defaults.dart';
-import 'package:noema/core/design/theme/typography_theme_dao.dart';
-import 'package:noema/core/device_fingerprint.dart';
 import 'package:noema/feature/config/data/config_dao.dart';
 import 'package:noema/feature/config/providers/user_provider.dart';
 
 class SwitchColor extends AsyncNotifier<int> {
   @override
   Future<int> build() async {
-    final user = await ref.read(userProvider.notifier).getUser();
+    final user = await ref.watch(userProvider.future);
     final db = ref.read(appDatabaseProvider);
     final colorThemeDao = ColorThemeDao(db);
-    final typographyThemeDao = TypographyThemeDao(db);
     final configDao = ConfigDao(db);
-    final fingerprint = await DeviceFingerprint.get();
 
     final config = await configDao.getConfigByUser(userId: user.id);
-
-    if (config == null) {
-      final colorThemeId = await colorThemeDao.insertColorTheme(
-        userId: user.id,
-        name: "Default",
-        seedColor: AppThemeDefaults.seedColor,
-        overridesJson: jsonEncode({'__brightness': 'dark'}),
-        systemDefault: true,
-      );
-
-      final typographThemeId = await typographyThemeDao.insertTypographyTheme(
-        userId: user.id,
-        name: "Default",
-        fontScale: 100,
-        systemDefault: true,
-      );
-
-      await configDao.insertConfig(
-        userId: user.id,
-        colorThemeId: colorThemeId,
-        typographyThemeId: typographThemeId,
-        preferences: "{}",
-        deviceFingerprint: fingerprint,
-      );
-
-      final theme = await (db.select(
-        db.colorTheme,
-      )..where((theme) => theme.id.equals(colorThemeId))).getSingleOrNull();
-
-      if (theme == null) {
-        return AppThemeDefaults.seedColor;
-      }
-
-      _setBrightnessFromTheme(theme.overridesJson);
-      return theme.seedColor;
-    }
+    if (config == null) return AppThemeDefaults.seedColor;
 
     final theme =
         await (db.select(db.colorTheme)
